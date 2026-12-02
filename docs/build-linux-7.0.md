@@ -48,3 +48,23 @@ With the fix applied the modules build and load, and P2P was verified as a full 
 (`nvidia-smi topo -p2p r` and `-p2p w` all `OK`) on 8× memory-modded RTX 3080 20GB
 (`10de:2206`) behind PLX PEX8796 PCIe switches. The experimental switch support (the
 `gbr_layout` module) was in use for the 32 GiB BAR1 resize on that platform.
+
+The same fix also builds and loads the five modules on a second `7.0.0-44-generic`
+machine with different hardware: 2× memory-modded RTX 3080 20GB (`10de:2206`) on direct
+CPU PCIe root ports, **no PLX switch**. There the 32 GiB BAR1 resize uses the plain
+`0x610` route (`geforce-bar1-resize`, `LAYOUT=off`, no `gbr_layout`) and `nvidia-smi
+topo -p2p` reports `OK`.
+
+### Caveat: switchless consumer Intel (Z590 / Rocket Lake)
+
+On that second machine a byte-exact peer check (`geforce-bar1-resize`'s
+`p2p-check.sh --integrity`) shows copy-engine peer transfers (`cudaMemcpyPeer`, both
+directions) and SM peer **stores** pass, but SM peer **loads** return zeros — first
+mismatch at byte 0. The consumer root complex appears to drop the non-posted peer-read
+TLPs between its two root ports (posted writes are forwarded; non-posted reads are not).
+NCCL still runs **correctly** by routing P2P through the copy engine
+(`NCCL_P2P_USE_CUDA_MEMCPY=1` → `Channel 00 : … via P2P/CUMEM/CE`, all-reduce result
+exact). But measured P2P all-reduce busbw is **~3.3 GB/s versus ~6.7 GB/s for
+host-staged SHM** — so NCCL auto-selects SHM, and forcing P2P is a ~2× pessimization on
+this topology. `iommu=pt` and ACS redirect-off were already in place; this is the CPU
+root complex, not a tunable. Recorded for the hardware matrix; not a build-fix issue.
